@@ -1,0 +1,89 @@
+import json
+import sys
+import threading
+from collections import defaultdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+lock = threading.Lock()
+metrics = {}
+label_sets = defaultdict(tuple)
+
+
+def normalize_metric_name(metric_name):
+    cleaned = []
+    for char in metric_name:
+        if char.isalnum() or char == '_':
+            cleaned.append(char)
+        else:
+            cleaned.append('_')
+    normalized = ''.join(cleaned).strip('_')
+    return normalized or 'metric'
+
+
+def escape_label_value(value):
+    return str(value).replace('\\', '\\\\').replace('"', '\\"')
+
+
+def render_metrics():
+    lines = []
+    with lock:
+        for metric_name, samples in metrics.items():
+            for label_items, value in samples.items():
+                labels = ','.join(f'{key}="{escape_label_value(val)}"' for key, val in label_items)
+                if labels:
+                    lines.append(metric_name + '{' + labels + '} ' + str(value))
+                else:
+                    lines.append(metric_name + ' ' + str(value))
+    return '\n'.join(lines) + ('\n' if lines else '')
+
+
+class MetricsGatewayHandler(BaseHTTPRequestHandler):
+    def _send_json(self, status_code, payload):
+        body = json.dumps(payload).encode('utf-8')
+        self.send_response(status_code)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == '/healthz':
+            self._send_json(200, {'status': 'ok'})
+            return
+        if self.path == '/metrics':
+            body = render_metrics().encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self._send_json(404, {'error': 'not found'})
+
+    def do_PUT(self):
+        if self.path != '/update-metric':
+            self._send_json(404, {'error': 'not found'})
+            return
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            payload = json.loads(self.rfile.read(length).decode('utf-8'))
+            metric_name = normalize_metric_name(payload['metric_name'])
+            value = float(payload['value'])
+            labels = payload.get('labels', {}) or {}
+            label_items = tuple(sorted((str(key), str(val)) for key, val in labels.items()))
+            with lock:
+                metrics.setdefault(metric_name, {})[label_items] = value
+                label_sets[metric_name] = tuple(key for key, _ in label_items)
+        except Exception as exc:
+            self._send_json(400, {'error': str(exc)})
+            return
+        self._send_json(200, {'status': 'ok', 'metric_name': metric_name, 'value': value, 'labels': labels})
+
+    def log_message(self, format, *args):
+        return
+
+
+if __name__ == '__main__':
+    server = ThreadingHTTPServer(('0.0.0.0', 8000), MetricsGatewayHandler)
+    server.serve_forever()

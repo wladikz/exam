@@ -1,0 +1,16 @@
+replicaCount: 1
+
+image:
+  repository: python
+  tag: "3.11-slim"
+  pullPolicy: IfNotPresent
+
+service:
+  type: NodePort
+  port: 8000
+  nodePort: 30100
+
+ingress:
+  enabled: false
+
+resources: {}

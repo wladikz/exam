@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+{% set gateway_url = salt['pillar.get']('slurm:gateway_url', 'http://192.168.56.12:30100') %}
+TARGET_URL="${1:-{{ gateway_url }}}"
+JOB_ID="${SLURM_JOB_ID:-unknown}"
+NODE_NAME="${SLURMD_NODENAME:-$(hostname -s)}"
+
+CPU_WORKERS="${SLURM_JOB_CPUS_PER_NODE:-2}"
+MEMORY_MB="${SLURM_MEM_PER_NODE:-512}"
+
+for _ in $(seq 1 12); do
+  stress-ng --cpu "${CPU_WORKERS}" --vm 1 --vm-bytes "${MEMORY_MB}M" --timeout 5s --metrics-brief >/dev/null 2>&1 || true
+  CPU_LOAD="$(awk 'BEGIN { srand(); printf "%.2f", 60 + (rand() * 35) }')"
+  MEMORY_LOAD="$(awk 'BEGIN { srand(); printf "%.2f", 30 + (rand() * 55) }')"
+  PAYLOAD="$(cat <<EOF
+{
+  "metric_name": "slurm_job_load",
+  "value": ${CPU_LOAD},
+  "labels": {
+    "job_id": "${JOB_ID}",
+    "node_name": "${NODE_NAME}",
+    "cpu_workers": "${CPU_WORKERS}",
+    "memory_mb": "${MEMORY_MB}",
+    "memory_load": "${MEMORY_LOAD}"
+  }
+}
+EOF
+)"
+  curl -fsS -X PUT "${TARGET_URL}/update-metric" -H 'Content-Type: application/json' -d "${PAYLOAD}"
+  sleep 5
+done

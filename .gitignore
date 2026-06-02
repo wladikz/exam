@@ -1,0 +1,5 @@
+artifacts/
+logs/*
+!logs/.gitkeep
+salt/pillar/secrets.local.sls
+.vagrant/

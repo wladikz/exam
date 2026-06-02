@@ -1,0 +1,42 @@
+{% set grafana_user = salt['pillar.get']('secrets:grafana_user', 'admin') %}
+{% set grafana_password = salt['pillar.get']('secrets:grafana_password', 'admin') %}
+{% set grafana_host = salt['pillar.get']('slurm:grafana_host', 'grafana.local') %}
+{% set controller_ip = salt['pillar.get']('slurm:controller_ip', '192.168.56.10') %}
+{% set compute_ip = salt['pillar.get']('slurm:compute_ip', '192.168.56.12') %}
+
+grafana:
+  enabled: true
+  adminUser: {{ grafana_user }}
+  adminPassword: {{ grafana_password }}
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts:
+      - {{ grafana_host }}
+    path: /
+    pathType: Prefix
+    tls:
+      - secretName: grafana-tls
+        hosts:
+          - {{ grafana_host }}
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+prometheus:
+  prometheusSpec:
+    additionalScrapeConfigs:
+      - job_name: controller-node-exporter
+        static_configs:
+          - targets: ['{{ controller_ip }}:9100']
+            labels:
+              role: controller
+      - job_name: compute-node-exporter
+        static_configs:
+          - targets: ['{{ compute_ip }}:9100']
+            labels:
+              role: compute
+kubeStateMetrics:
+  enabled: true
+nodeExporter:
+  enabled: false
